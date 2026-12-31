@@ -6,12 +6,13 @@ Video tasks ko web research se lekar cinematic **1080p MP4** tak perform karne w
 
 1. GitHub repo me **Actions** tab kholein.
 2. **"Build Meer Video Agent APK"** workflow ko **Run workflow** se manually chalayein.
-3. Build complete hone ke baad **`MeerVideoAgent-v2-debug-apk`** artifact download karein.
+3. Build complete hone ke baad **`MeerVideoAgent-v2.1-debug-apk`** artifact download karein.
 4. ZIP extract karke `app-debug.apk` apne Android phone par install karein.
 
 ## App Features
 
 - **4 Tabs:** `Agent`, `Script`, `Preview`, `Settings`.
+- **Chat-first design:** Warm, minimal dark chat workspace with task composer, progress, sources, and quick render action.
 - **Aspect Ratios & Length:** `9:16` (`1080×1920`) aur `16:9` (`1920×1080`), **30 second se 20 minute** tak (built-in **30s test script** shamil hai).
 - **Task Agent:** `Create a video about Mars` jaisa task likhein; app public web source search karti hai, script/scenes banati hai, public visuals dhoondhti hai, on-device voiceover tayyar karti hai, aur MP4 render karti hai. `render` existing scenes ko export karta hai.
 - **Read-only Web Research:** Wikipedia ke public MediaWiki API se language-matched article extract liya jata hai; source link chat me aur CC BY-SA attribution video ke end-card me dikhte hain. Agent websites par login, post, purchase, ya arbitrary actions nahi karta.

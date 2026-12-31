@@ -43,13 +43,13 @@ import com.mrmeer.videostudio.ui.StudioViewModel
 import coil.compose.AsyncImage
 import java.io.File
 
-private val BgObsidian = Color(0xFF090E18)
-private val SurfaceSlate = Color(0xFF121A2A)
-private val BorderSlate = Color(0xFF23304A)
-private val AccentAmber = Color(0xFFF59E0B)
-private val AccentCyan = Color(0xFF06B6D4)
-private val TextPrimary = Color(0xFFF1F5F9)
-private val TextMuted = Color(0xFF94A3B8)
+private val BgObsidian = Color(0xFF1C1B19)
+private val SurfaceSlate = Color(0xFF282723)
+private val BorderSlate = Color(0xFF45413A)
+private val AccentAmber = Color(0xFFE5A183)
+private val AccentCyan = Color(0xFFD6C6B3)
+private val TextPrimary = Color(0xFFF2EFE9)
+private val TextMuted = Color(0xFFB7B0A6)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,22 +89,22 @@ fun TopicVideoStudioRoot(vm: StudioViewModel = viewModel()) {
                 title = {
                     Column {
                         Text(
-                            "MEER VIDEO AGENT",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
+                            "Meer",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = TextPrimary,
-                            letterSpacing = 1.2.sp
+                            letterSpacing = 0.1.sp
                         )
                         Text(
-                            "${project.aspectRatio.label} · ${project.targetDurationSec}s · ${project.language.name}",
+                            "Personal video agent · ${project.aspectRatio.label}",
                             fontSize = 11.sp,
-                            color = AccentAmber
+                            color = TextMuted
                         )
                     }
                 },
                 actions = {
-                    TextButton(onClick = { vm.resetProject() }) {
-                        Text("New", color = TextMuted, fontSize = 12.sp)
+                    IconButton(onClick = { vm.resetProject() }) {
+                        Icon(Icons.Default.Add, contentDescription = "New task", tint = TextMuted)
                     }
                 }
             )
@@ -265,24 +265,28 @@ private fun AgentTab(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = SurfaceSlate),
-            shape = RoundedCornerShape(16.dp)
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("VIDEO TASK AGENT", color = AccentCyan, fontWeight = FontWeight.Bold)
-                Text(
-                    "Topic dein: agent public web se source dhoondhega, licensed visuals/voiceover tayyar karega aur phone par MP4 render karega. Gemini key ho to AI script; bina key source-based editable draft. Web access read-only hai.",
-                    color = TextPrimary,
-                    fontSize = 12.sp
-                )
-                Text(
-                    if (project.scenes.isEmpty()) "Abhi koi existing scene render ke liye ready nahi."
-                    else "${project.scenes.size} scenes ready · ${project.title}",
-                    color = TextMuted,
-                    fontSize = 11.sp
-                )
-            }
+            Text(
+                if (messages.size <= 1) "What can I make for you?"
+                else "Your video task",
+                color = TextPrimary,
+                fontSize = 25.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                "Research a topic, gather permitted media, prepare narration, and render on this phone.",
+                color = TextMuted,
+                fontSize = 13.sp
+            )
+            Text(
+                if (project.scenes.isEmpty()) "No video ready yet"
+                else "${project.scenes.size} scenes · ${project.title}",
+                color = AccentAmber,
+                fontSize = 12.sp
+            )
         }
 
         LazyColumn(
@@ -296,14 +300,15 @@ private fun AgentTab(
                     horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start
                 ) {
                     Surface(
-                        color = if (message.isUser) Color(0xFF164E63) else SurfaceSlate,
-                        shape = RoundedCornerShape(14.dp)
+                        color = if (message.isUser) Color(0xFF3A302A) else Color.Transparent,
+                        shape = RoundedCornerShape(18.dp)
                     ) {
                         Text(
                             message.text,
                             color = TextPrimary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
                         )
                     }
                     message.sources.forEach { source ->
@@ -324,27 +329,56 @@ private fun AgentTab(
             }
         }
 
-        OutlinedTextField(
-            value = task,
-            onValueChange = { task = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Task, e.g. Create a video about Mars") },
-            minLines = 1,
-            maxLines = 3
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = submit,
-                enabled = task.isNotBlank(),
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black)
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Perform Task", fontWeight = FontWeight.Bold)
-            }
-            OutlinedButton(onClick = { vm.submitAgentTask("render") }, enabled = project.scenes.isNotEmpty()) {
-                Text("Render")
+        Surface(
+            color = SurfaceSlate,
+            shape = RoundedCornerShape(22.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, BorderSlate)
+        ) {
+            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = task,
+                    onValueChange = { task = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Tell me what video to create…", color = TextMuted) },
+                    minLines = 1,
+                    maxLines = 3,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedContainerColor = SurfaceSlate,
+                        unfocusedContainerColor = SurfaceSlate,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = AccentAmber
+                    )
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Web research is read-only", color = TextMuted, fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { vm.submitAgentTask("render") },
+                            enabled = project.scenes.isNotEmpty(),
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Text("Render", color = TextPrimary)
+                        }
+                        FilledIconButton(
+                            onClick = submit,
+                            enabled = task.isNotBlank(),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = AccentAmber,
+                                contentColor = Color(0xFF211C19)
+                            )
+                        ) {
+                            Icon(Icons.Default.ArrowUpward, contentDescription = "Perform task")
+                        }
+                    }
+                }
             }
         }
     }
