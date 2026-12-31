@@ -1,11 +1,19 @@
 package com.mrmeer.videostudio
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -22,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -30,6 +39,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mrmeer.videostudio.model.*
 import com.mrmeer.videostudio.ui.StudioViewModel
+import coil.compose.AsyncImage
+import java.io.File
 
 private val BgObsidian = Color(0xFF090E18)
 private val SurfaceSlate = Color(0xFF121A2A)
@@ -184,15 +195,32 @@ fun TopicVideoStudioRoot(vm: StudioViewModel = viewModel()) {
                         Text(progress.detail, color = TextMuted, fontSize = 11.sp)
                     } else if (progress.canResume) {
                         Spacer(Modifier.height(6.dp))
-                        Button(onClick = { vm.prepareAssets(resumeOnlyMissing = true) }) {
-                            Text("Resume Where Stopped")
+                        Button(onClick = {
+                            when {
+                                progress.stageLabel.startsWith("Script") -> vm.generateScriptFromTopic()
+                                progress.stageLabel.startsWith("Render") -> vm.renderFinal1080pMp4()
+                                else -> vm.prepareAssets(resumeOnlyMissing = true)
+                            }
+                        }) {
+                            Text(
+                                when {
+                                    progress.stageLabel.startsWith("Script") -> "Retry Script"
+                                    progress.stageLabel.startsWith("Render") -> "Retry Export"
+                                    else -> "Resume Where Stopped"
+                                }
+                            )
                         }
                     }
                 }
             }
 
             when (selectedTab) {
-                0 -> ScriptTab(project, vm, onGoPreview = { selectedTab = 1 })
+                0 -> ScriptTab(
+                    project,
+                    vm,
+                    hasGeminiKey = settings.geminiApiKey.isNotBlank(),
+                    onGoPreview = { selectedTab = 1 }
+                )
                 1 -> PreviewTab(project, vm)
                 2 -> SettingsTab(settings, vm)
             }
@@ -204,6 +232,7 @@ fun TopicVideoStudioRoot(vm: StudioViewModel = viewModel()) {
 private fun ScriptTab(
     project: VideoProject,
     vm: StudioViewModel,
+    hasGeminiKey: Boolean,
     onGoPreview: () -> Unit
 ) {
     Column(
@@ -231,6 +260,13 @@ private fun ScriptTab(
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
         )
+        if (!hasGeminiKey) {
+            Text(
+                "Gemini API key Settings mein save nahi hai. Abhi topic par editable offline draft banega; AI-generated script ke liye key save karein.",
+                color = TextMuted,
+                fontSize = 11.sp
+            )
+        }
 
         // Format selector
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -286,7 +322,7 @@ private fun ScriptTab(
         ) {
             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Generate / Split Scenes", fontWeight = FontWeight.Bold)
+            Text("Write Topic Script / Split Pasted Script", fontWeight = FontWeight.Bold)
         }
 
         if (project.scenes.isNotEmpty()) {
@@ -307,6 +343,22 @@ private fun ScriptTab(
 @Composable
 private fun PreviewTab(project: VideoProject, vm: StudioViewModel) {
     var pendingGallerySceneId by remember { mutableStateOf<String?>(null) }
+    var showDeleteExportDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val legacyStoragePermission = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            vm.renderFinal1080pMp4()
+        } else {
+            Toast.makeText(context, "Storage permission is needed to save videos on Android 9 and older.", Toast.LENGTH_LONG).show()
+        }
+    }
+    val downloadLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("video/mp4")
+    ) { uri ->
+        if (uri != null) vm.copyExportTo(uri)
+    }
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -343,7 +395,19 @@ private fun PreviewTab(project: VideoProject, vm: StudioViewModel) {
                 Text("Resume Missing", fontSize = 12.sp)
             }
             Button(
-                onClick = { vm.renderFinal1080pMp4() },
+                onClick = {
+                    if (
+                        Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        legacyStoragePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    } else {
+                        vm.renderFinal1080pMp4()
+                    }
+                },
                 modifier = Modifier.weight(1.3f),
                 colors = ButtonDefaults.buttonColors(containerColor = AccentAmber, contentColor = Color.Black)
             ) {
@@ -354,18 +418,71 @@ private fun PreviewTab(project: VideoProject, vm: StudioViewModel) {
         }
 
         if (project.galleryUri != null || project.outputVideoPath != null) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xFF064E3B))
-                    .padding(10.dp)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    "Last Export Saved: ${project.galleryUri ?: project.outputVideoPath}",
+                    "VIDEO READY",
+                    color = Color(0xFFD1FAE5),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "${project.title} · Saved in Movies/TopicVideoStudio",
                     color = Color(0xFFD1FAE5),
                     fontSize = 11.sp
                 )
+                val thumbnail = project.outputThumbnailPath?.let(::File)?.takeIf { it.isFile }
+                if (thumbnail != null) {
+                    AsyncImage(
+                        model = thumbnail,
+                        contentDescription = "Rendered video thumbnail",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { openExportVideo(context, project) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("View", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val name = project.title
+                                .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                                .take(36)
+                                .ifBlank { "video" }
+                            downloadLauncher.launch("$name.mp4")
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Download", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { showDeleteExportDialog = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Delete", fontSize = 11.sp)
+                    }
+                }
             }
         }
 
@@ -422,9 +539,60 @@ private fun PreviewTab(project: VideoProject, vm: StudioViewModel) {
                             Text("My File", fontSize = 11.sp)
                         }
                     }
+
                 }
             }
         }
+    }
+
+    if (showDeleteExportDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteExportDialog = false },
+            title = { Text("Delete exported video?") },
+            text = { Text("This removes the rendered video from the app and its Gallery entry.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteExportDialog = false
+                    vm.deleteExport()
+                }) {
+                    Text("Delete", color = Color(0xFFFCA5A5))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteExportDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+private fun openExportVideo(context: android.content.Context, project: VideoProject) {
+    val videoUri = project.galleryUri
+        ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        ?: project.outputVideoPath
+            ?.let(::File)
+            ?.takeIf { it.isFile }
+            ?.let {
+                runCatching {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it)
+                }.getOrNull()
+            }
+    if (videoUri == null) {
+        Toast.makeText(context, "Exported video file was not found.", Toast.LENGTH_LONG).show()
+        return
+    }
+    try {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(videoUri, "video/mp4")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        )
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No video player is installed.", Toast.LENGTH_LONG).show()
+    } catch (_: SecurityException) {
+        Toast.makeText(context, "Could not open this video. Try downloading a copy.", Toast.LENGTH_LONG).show()
     }
 }
 

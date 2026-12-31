@@ -52,7 +52,8 @@ class FrameVideoRenderer(private val context: Context) {
     data class RenderOutput(
         val videoFile: File,
         val thumbnailFile: File,
-        val galleryUri: String?
+        val galleryUri: String?,
+        val galleryThumbnailUri: String?
     )
 
     suspend fun renderProjectToMp4(
@@ -320,12 +321,12 @@ class FrameVideoRenderer(private val context: Context) {
         // 4. Save finished MP4 + Thumbnail straight to Android Phone Gallery
         onProgress(95, "Saving 1080p MP4 to Gallery...")
         val galleryUri = saveVideoToGallery(outputFile, "$safeName.mp4")?.toString()
-        if (thumbFile.exists()) {
-            saveImageToGallery(thumbFile, "${safeName}_thumb.jpg")
-        }
+        val galleryThumbnailUri = if (thumbFile.exists()) {
+            saveImageToGallery(thumbFile, "${safeName}_thumb.jpg")?.toString()
+        } else null
 
         onProgress(100, "Done! Saved to Gallery.")
-        RenderOutput(outputFile, thumbFile, galleryUri)
+        RenderOutput(outputFile, thumbFile, galleryUri, galleryThumbnailUri)
     }
 
     private fun drainEncoder(
@@ -590,7 +591,7 @@ class FrameVideoRenderer(private val context: Context) {
         }
     }
 
-    private fun saveImageToGallery(file: File, displayName: String) {
+    private fun saveImageToGallery(file: File, displayName: String): Uri? {
         try {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
@@ -600,11 +601,13 @@ class FrameVideoRenderer(private val context: Context) {
                 }
             }
             val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
             resolver.openOutputStream(uri)?.use { out ->
                 file.inputStream().use { it.copyTo(out) }
             }
+            return uri
         } catch (_: Exception) {
+            return null
         }
     }
 }

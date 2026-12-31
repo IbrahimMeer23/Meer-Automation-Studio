@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.FileOutputStream
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
@@ -163,21 +164,32 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _progress.value = RenderProgress(false, 100, "Ready", "${scenes.size} scenes created.")
                 _statusBanner.value = "${scenes.size} scenes ready! Preview tab me visuals check ya swap kar sakte ho."
             } catch (e: GeminiRateLimitException) {
-                val fallback = geminiService.splitScriptIntoScenes(
-                    p.fullScript.ifBlank { p.topic },
-                    p.targetDurationSec
+                val (script, fallback) = geminiService.buildOfflineScriptAndScenes(
+                    topic = p.topic,
+                    targetDurationSec = p.targetDurationSec,
+                    language = p.language
                 )
                 _project.update {
                     it.copy(
+                        title = p.topic.take(36),
+                        fullScript = script,
                         scenes = fallback,
                         lastCompletedStep = "script_ready",
-                        rateLimitNotice = "Gemini script quota limit hit — switched to local scene splitter."
+                        rateLimitNotice = "Gemini quota limit hit — an editable offline draft was created. Verify facts before publishing."
                     )
                 }
                 checkpointStore.save(_project.value)
-                _progress.value = RenderProgress(false, 0, "", "", error = e.message, canResume = true)
+                _progress.value = RenderProgress(false, 100, "Script Ready", "Offline topic draft created.")
+                _statusBanner.value = "AI quota limit hit. An editable draft for your topic is ready; check it before publishing."
             } catch (e: Exception) {
-                _progress.value = RenderProgress(false, 0, "", "", error = e.message ?: "Script error", canResume = true)
+                _progress.value = RenderProgress(
+                    false,
+                    0,
+                    "Script generation failed",
+                    "",
+                    error = e.message ?: "Script error",
+                    canResume = true
+                )
             }
         }
     }
@@ -353,6 +365,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         outputVideoPath = out.videoFile.absolutePath,
                         outputThumbnailPath = out.thumbnailFile.absolutePath,
                         galleryUri = out.galleryUri,
+                        galleryThumbnailUri = out.galleryThumbnailUri,
                         lastCompletedStep = "completed"
                     )
                 }
@@ -368,6 +381,70 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     error = e.message ?: "Export error",
                     canResume = true
                 )
+            }
+        }
+    }
+
+    fun copyExportTo(destination: Uri) {
+        val sourcePath = _project.value.outputVideoPath
+        if (sourcePath.isNullOrBlank()) {
+            _statusBanner.value = "No exported video is available to download."
+            return
+        }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val source = File(sourcePath)
+                    if (!source.isFile) throw IOException("The exported video file is missing.")
+                    val output = app.contentResolver.openOutputStream(destination, "w")
+                        ?: throw IOException("Could not open the selected save location.")
+                    output.use { sink ->
+                        source.inputStream().use { input -> input.copyTo(sink) }
+                    }
+                }
+                _statusBanner.value = "Video copy saved to your selected location."
+            } catch (e: Exception) {
+                _statusBanner.value = "Download failed: ${e.message ?: "Could not save the video."}"
+            }
+        }
+    }
+
+    fun deleteExport() {
+        val p = _project.value
+        if (p.outputVideoPath.isNullOrBlank() && p.galleryUri.isNullOrBlank()) {
+            _statusBanner.value = "No exported video is available to delete."
+            return
+        }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    p.galleryUri?.let { uriString ->
+                        deleteMediaStoreItem(uriString)
+                    }
+                    p.galleryThumbnailUri?.let { uriString ->
+                        deleteMediaStoreItem(uriString)
+                    }
+                    listOfNotNull(p.outputVideoPath, p.outputThumbnailPath)
+                        .map(::File)
+                        .forEach { file ->
+                            if (file.exists() && !file.delete()) {
+                                throw IOException("Could not delete ${file.name}.")
+                            }
+                        }
+                }
+                _project.update {
+                    it.copy(
+                        outputVideoPath = null,
+                        outputThumbnailPath = null,
+                        galleryUri = null,
+                        galleryThumbnailUri = null,
+                        lastCompletedStep = "assets_ready"
+                    )
+                }
+                checkpointStore.save(_project.value)
+                _statusBanner.value = "Exported video deleted from the app and Gallery."
+            } catch (e: Exception) {
+                _statusBanner.value = "Delete failed: ${e.message ?: "Could not delete the exported video."}"
             }
         }
     }
@@ -392,6 +469,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             out.takeIf { it.exists() && it.length() > 0 }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun deleteMediaStoreItem(uriString: String) {
+        val uri = Uri.parse(uriString)
+        val cursor = app.contentResolver.query(uri, arrayOf("_id"), null, null, null)
+            ?: throw IOException("Could not check the Gallery item before deleting it.")
+        val exists = cursor.use { it.moveToFirst() }
+        if (exists && app.contentResolver.delete(uri, null, null) <= 0) {
+            throw IOException("Could not delete the Gallery item.")
         }
     }
 }

@@ -25,6 +25,7 @@ Topic ya poori script se cinematic **1080p MP4** video (`9:16` Shorts/Reels ya `
   - **Automatic Rate-Limit Fallback:** Gemini API par `429` / quota limit lagne par app automatically **free unlimited Android On-Device TextToSpeech** par switch ho jati hai (aur custom audio option bhi hai).
 - **Background Music:** Copyright-free procedural ambient chords jo voiceover ke neeche automatically dheeme (**duck**) ho jate hain.
 - **Cinematic Editing:** Ken Burns zoom/pan, crossfade transitions, color grading presets, bold RTL Urdu/Hindi/English captions, auto thumbnail JPG, direct Gallery save (`Movies/TopicVideoStudio`), aur har scene ka **checkpoint/resume**.
+- **Export Controls:** Render ke baad thumbnail ke saath video ko play/open, Android file picker se download/copy, ya confirmation ke baad delete kar sakte hain.
 
 ## API Key Security (Zaroori)
 
@@ -32,6 +33,7 @@ Topic ya poori script se cinematic **1080p MP4** video (`9:16` Shorts/Reels ya `
 - Apni free keys (`Gemini`, `Pexels`, `Pixabay`) sirf app ke **Settings** tab me dalein:
   - Keys `EncryptedSharedPreferences` (**AES-256**) ke zariye phone par safely encrypt hoti hain.
   - Screen par masked (`••••`) rehti hain aur eye toggle button se hi dekhi ja sakti hain.
+- Topic se AI script banane ke liye Gemini API key Settings me save karein. Key/quota na ho to app editable offline draft banati hai; publish se pehle facts verify karein.
 
 ## Local Build (Android Studio)
 

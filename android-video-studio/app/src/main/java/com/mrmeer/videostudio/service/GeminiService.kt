@@ -82,7 +82,10 @@ class GeminiService {
                 throw GeminiRateLimitException("Gemini quota/rate limit reached (HTTP ${res.code}).")
             }
             if (!res.isSuccessful) {
-                throw Exception("Gemini script error HTTP ${res.code}")
+                val detail = runCatching {
+                    JSONObject(raw).optJSONObject("error")?.optString("message")
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+                throw Exception(detail ?: "Gemini script error HTTP ${res.code}")
             }
             val parsed = JSONObject(raw)
             val text = parsed
@@ -100,6 +103,9 @@ class GeminiService {
 
             val obj = JSONObject(text)
             val fullScript = obj.optString("fullScript", "")
+            if (fullScript.isBlank()) {
+                throw Exception("Gemini returned an empty script. Check the API key and try again.")
+            }
             val arr = obj.optJSONArray("scenes") ?: JSONArray()
             val scenes = mutableListOf<SceneItem>()
             for (i in 0 until arr.length()) {
@@ -218,6 +224,15 @@ class GeminiService {
                 isHook = idx == 0
             )
         }
+    }
+
+    fun buildOfflineScriptAndScenes(
+        topic: String,
+        targetDurationSec: Int,
+        language: VoiceLanguage
+    ): Pair<String, List<SceneItem>> {
+        val script = buildFallbackScript(topic, language)
+        return script to splitScriptIntoScenes(script, targetDurationSec)
     }
 
     private fun buildFallbackScript(topic: String, language: VoiceLanguage): String {

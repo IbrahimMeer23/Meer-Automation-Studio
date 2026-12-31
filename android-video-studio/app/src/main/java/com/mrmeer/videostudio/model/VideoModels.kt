@@ -69,6 +69,7 @@ data class VideoProject(
     val outputVideoPath: String? = null,
     val outputThumbnailPath: String? = null,
     val galleryUri: String? = null,
+    val galleryThumbnailUri: String? = null,
     val rateLimitNotice: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
