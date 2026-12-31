@@ -21,6 +21,8 @@ enum class VisualSourceType(val label: String) {
     PEXELS_VIDEO("Pexels Stock Video"),
     PIXABAY_VIDEO("Pixabay Stock Video"),
     NASA_VIDEO("NASA Public Domain Video"),
+    COMMONS_VIDEO("Wikimedia Commons (PD / CC0) Video"),
+    COMMONS_IMAGE("Wikimedia Commons (PD / CC0) Image"),
     FREE_AI_IMAGE("Free AI Image"),
     STOCK_IMAGE("Stock Image"),
     USER_FILE("My Gallery File"),
@@ -69,6 +71,7 @@ data class VideoProject(
     val outputVideoPath: String? = null,
     val outputThumbnailPath: String? = null,
     val galleryUri: String? = null,
+    val galleryThumbnailUri: String? = null,
     val rateLimitNotice: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
@@ -82,11 +85,23 @@ data class RenderProgress(
     val canResume: Boolean = false
 )
 
+data class AgentSource(
+    val title: String,
+    val url: String
+)
+
+data class AgentMessage(
+    val id: String,
+    val text: String,
+    val isUser: Boolean,
+    val sources: List<AgentSource> = emptyList()
+)
+
 data class ApiSettings(
     val geminiApiKey: String = "",
     val pexelsApiKey: String = "",
     val pixabayApiKey: String = "",
-    val enableFreeAiImages: Boolean = true,
+    val enableFreeAiImages: Boolean = false,
     val geminiVoiceName: String = "Charon",
     val voiceEngine: VoiceEnginePreference = VoiceEnginePreference.GEMINI_WITH_FALLBACK,
     val musicVolume: Float = 0.22f,

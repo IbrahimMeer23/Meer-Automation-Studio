@@ -1,4 +1,4 @@
-name: Build Android Debug APK
+name: Build Meer Video Agent APK
 
 on:
   push:
@@ -27,6 +27,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Install Android SDK 35 & Build Tools
         run: |
@@ -45,7 +47,7 @@ jobs:
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TopicVideoStudio-debug-apk
+          name: MeerVideoAgent-v2.2-debug-apk
           path: android-video-studio/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30

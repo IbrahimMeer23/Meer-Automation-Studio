@@ -35,6 +35,7 @@ class CheckpointStore(context: Context) {
             put("outputVideoPath", project.outputVideoPath ?: JSONObject.NULL)
             put("outputThumbnailPath", project.outputThumbnailPath ?: JSONObject.NULL)
             put("galleryUri", project.galleryUri ?: JSONObject.NULL)
+            put("galleryThumbnailUri", project.galleryThumbnailUri ?: JSONObject.NULL)
             put("rateLimitNotice", project.rateLimitNotice ?: JSONObject.NULL)
             put("updatedAtMs", System.currentTimeMillis())
 
@@ -122,6 +123,7 @@ class CheckpointStore(context: Context) {
                 outputVideoPath = root.optNullable("outputVideoPath"),
                 outputThumbnailPath = root.optNullable("outputThumbnailPath"),
                 galleryUri = root.optNullable("galleryUri"),
+                galleryThumbnailUri = root.optNullable("galleryThumbnailUri"),
                 rateLimitNotice = root.optNullable("rateLimitNotice"),
                 updatedAtMs = root.optLong("updatedAtMs", System.currentTimeMillis())
             )
