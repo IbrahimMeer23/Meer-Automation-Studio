@@ -85,6 +85,18 @@ data class RenderProgress(
     val canResume: Boolean = false
 )
 
+data class AgentSource(
+    val title: String,
+    val url: String
+)
+
+data class AgentMessage(
+    val id: String,
+    val text: String,
+    val isUser: Boolean,
+    val sources: List<AgentSource> = emptyList()
+)
+
 data class ApiSettings(
     val geminiApiKey: String = "",
     val pexelsApiKey: String = "",

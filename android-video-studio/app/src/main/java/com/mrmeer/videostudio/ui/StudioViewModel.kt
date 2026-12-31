@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mrmeer.videostudio.VideoStudioApp
 import com.mrmeer.videostudio.model.ApiSettings
+import com.mrmeer.videostudio.model.AgentMessage
+import com.mrmeer.videostudio.model.AgentSource
 import com.mrmeer.videostudio.model.AspectRatioMode
 import com.mrmeer.videostudio.model.ColorGradePreset
 import com.mrmeer.videostudio.model.RenderProgress
@@ -17,6 +19,8 @@ import com.mrmeer.videostudio.render.FrameVideoRenderer
 import com.mrmeer.videostudio.service.GeminiRateLimitException
 import com.mrmeer.videostudio.service.GeminiService
 import com.mrmeer.videostudio.service.StockMediaService
+import com.mrmeer.videostudio.service.WebResearchResult
+import com.mrmeer.videostudio.service.WebResearchService
 import com.mrmeer.videostudio.service.VoiceoverService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +32,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.io.FileOutputStream
+import java.util.UUID
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -37,6 +42,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val geminiService = GeminiService()
     private val stockMediaService = StockMediaService(File(app.filesDir, "media_cache"))
+    private val webResearchService = WebResearchService()
     private val voiceoverService = VoiceoverService(app, geminiService)
     private val renderer = FrameVideoRenderer(app)
 
@@ -58,8 +64,114 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    private val _agentMessages = MutableStateFlow(listOf(createAgentWelcomeMessage()))
+    val agentMessages: StateFlow<List<AgentMessage>> = _agentMessages.asStateFlow()
+
     fun dismissBanner() {
         _statusBanner.value = null
+    }
+
+    private fun createAgentWelcomeMessage() = AgentMessage(
+        id = UUID.randomUUID().toString(),
+        text = "Main video tasks perform karunga: public web research, licensed visuals, voiceover aur phone par MP4 render. Topic likh kar task start karein; 'render' existing scenes ko export karta hai.",
+        isUser = false
+    )
+
+    fun submitAgentTask(rawTask: String) {
+        val task = rawTask.trim()
+        if (task.isBlank()) return
+        if (_progress.value.isRunning) {
+            _statusBanner.value = "Pehle current task complete hone dein."
+            return
+        }
+
+        addAgentMessage(task, isUser = true)
+        if (task.matches(Regex("(?i)^(render|export|render video|render a video|export video|finish video)$"))) {
+            if (_project.value.scenes.isEmpty()) {
+                addAgentMessage("Render karne ke liye pehle topic se video task start karein ya script scenes banayein.")
+                return
+            }
+            viewModelScope.launch {
+                addAgentMessage("Existing scenes ko phone par MP4 mein render kar raha hoon.")
+                if (renderProjectNow()) {
+                    addAgentMessage("Render complete. Video Gallery ke Movies/TopicVideoStudio folder mein save hui.")
+                } else {
+                    addAgentMessage("Render ruk gaya. Upar diye gaye error ko dekh kar retry karein.")
+                }
+            }
+            return
+        }
+
+        val createCommand = Regex("(?i)^(please\\s+)?(create|make|generate|produce)\\b").containsMatchIn(task)
+        val extractedTopic = extractVideoTopic(task)
+        if (createCommand && extractedTopic == task) {
+            addAgentMessage("Abhi main video creation aur render tasks perform karta hoon. Try: Create a video about Mars.")
+            return
+        }
+        val topic = extractedTopic.ifBlank { _project.value.topic }.trim()
+        if (topic.isBlank()) {
+            addAgentMessage("Task mein topic likhein, jaise: Create a video about Mars.")
+            return
+        }
+
+        _project.update {
+            it.copy(
+                topic = topic,
+                fullScript = "",
+                scenes = emptyList(),
+                usedMediaIds = emptySet(),
+                lastCompletedStep = "idle",
+                outputVideoPath = null,
+                outputThumbnailPath = null,
+                galleryUri = null,
+                galleryThumbnailUri = null,
+                rateLimitNotice = null
+            )
+        }
+        checkpointStore.save(_project.value)
+        viewModelScope.launch {
+            _progress.value = RenderProgress(true, 2, "Web research", "Searching a public source...")
+            addAgentMessage("Public web par ${_project.value.language.label} Wikipedia source dhoondh raha hoon.")
+            val research = try {
+                webResearchService.researchTopic(topic, _project.value.language)
+            } catch (e: Exception) {
+                addAgentMessage("Web research unavailable: ${e.message ?: "network error"}. Editable offline draft ke saath video task continue kar raha hoon.")
+                null
+            }
+            if (research != null) {
+                addAgentMessage(
+                    "Source mil gaya: ${research.title}. Iska extract script context aur final video credit card ke liye use hoga.",
+                    sources = listOf(AgentSource(research.title, research.url))
+                )
+            } else {
+                addAgentMessage("Public source nahi mila. App offline editable draft banayegi; facts publish se pehle verify karein.")
+            }
+
+            if (!generateScriptNow(_project.value, research)) return@launch
+            if (!prepareAssetsNow(resumeOnlyMissing = true)) return@launch
+            if (renderProjectNow()) {
+                addAgentMessage("Task complete: script/scenes, available visuals, voiceover aur MP4 render ho gaye.")
+            } else {
+                addAgentMessage("Task render step par ruk gaya. Error upar dikh raha hai; retry kar sakte hain.")
+            }
+        }
+    }
+
+    private fun addAgentMessage(text: String, isUser: Boolean = false, sources: List<AgentSource> = emptyList()) {
+        val message = AgentMessage(
+            id = UUID.randomUUID().toString(),
+            text = text,
+            isUser = isUser,
+            sources = sources
+        )
+        _agentMessages.update { (it + message).takeLast(100) }
+    }
+
+    private fun extractVideoTopic(task: String): String {
+        val createVideoPrefix = Regex(
+            "(?i)^(please\\s+)?(create|make|generate|produce)\\s+(me\\s+)?(a\\s+)?(video|short|reel)\\s+(about|on|for|of)\\s+"
+        )
+        return createVideoPrefix.replaceFirst(task, "").trim()
     }
 
     fun updateSettings(newSettings: ApiSettings) {
@@ -140,11 +252,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun generateScriptNow(project: VideoProject): Boolean {
+    private suspend fun generateScriptNow(
+        project: VideoProject,
+        research: WebResearchResult? = null
+    ): Boolean {
         val currentSettings = _settings.value
         _progress.value = RenderProgress(true, 15, "Script", "Writing script & breaking scenes...")
         return try {
-            val (script, scenes) = if (project.fullScript.isNotBlank() && project.topic.isBlank()) {
+            val (script, generatedScenes) = if (project.fullScript.isNotBlank() && project.topic.isBlank()) {
                 project.fullScript to geminiService.splitScriptIntoScenes(
                     project.fullScript,
                     project.targetDurationSec
@@ -154,9 +269,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     apiKey = currentSettings.geminiApiKey,
                     topic = project.topic,
                     targetDurationSec = project.targetDurationSec,
-                    language = project.language
+                    language = project.language,
+                    research = research
                 )
             }
+            val scenes = appendSourceCreditScene(generatedScenes, research)
             _project.update {
                 it.copy(
                     title = project.topic.ifBlank { "Custom Script Video" }.take(36),
@@ -164,7 +281,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     scenes = scenes,
                     lastCompletedStep = "script_ready",
                     rateLimitNotice = if (currentSettings.geminiApiKey.isBlank()) {
-                        "No Gemini key set — created offline editable template. Add a key in Settings for AI scripts."
+                        if (research != null) {
+                            "No AI model key set — used a source-based editable draft. The final scene credits the web source."
+                        } else {
+                            "No Gemini key or web source — created an editable offline draft. Verify facts before publishing."
+                        }
                     } else null
                 )
             }
@@ -176,15 +297,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val (script, scenes) = geminiService.buildOfflineScriptAndScenes(
                 topic = project.topic,
                 targetDurationSec = project.targetDurationSec,
-                language = project.language
+                language = project.language,
+                research = research
             )
+            val scenesWithCredit = appendSourceCreditScene(scenes, research)
             _project.update {
                 it.copy(
                     title = project.topic.take(36),
                     fullScript = script,
-                    scenes = scenes,
+                    scenes = scenesWithCredit,
                     lastCompletedStep = "script_ready",
-                    rateLimitNotice = "Gemini quota limit hit — editable offline draft created. Verify facts before publishing."
+                    rateLimitNotice = if (research != null) {
+                        "Gemini quota limit hit — used a source-based editable draft. The final scene credits the web source."
+                    } else {
+                        "Gemini quota limit hit — editable offline draft created. Verify facts before publishing."
+                    }
                 )
             }
             checkpointStore.save(_project.value)
@@ -202,6 +329,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             )
             false
         }
+    }
+
+    private fun appendSourceCreditScene(
+        scenes: List<SceneItem>,
+        research: WebResearchResult?
+    ): List<SceneItem> {
+        if (research == null) return scenes
+        val creditScene = SceneItem(
+            id = UUID.randomUUID().toString(),
+            index = scenes.size,
+            narrationText = "",
+            captionText = "Source: ${research.title}\n${research.url}\nCC BY-SA 4.0; share adaptations under the same license",
+            visualQuery = "",
+            durationSec = 5f
+        )
+        return scenes + creditScene
     }
 
     /**
@@ -243,7 +386,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
 
                 var nextScene = sc
-                val needsVisual = !resumeOnlyMissing || sc.localPath.isNullOrBlank() || !File(sc.localPath).exists()
+                val needsVisual = sc.narrationText.isNotBlank() &&
+                    (!resumeOnlyMissing || sc.localPath.isNullOrBlank() || !File(sc.localPath).exists())
                 if (needsVisual) {
                     val resolved = stockMediaService.fetchBestVisual(
                         sc,
@@ -406,6 +550,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _statusBanner.value = "Pehle topic likhein ya script paste karein."
             return
         }
+        if (initial.topic.isNotBlank()) {
+            submitAgentTask("Create a video about ${initial.topic}")
+            return
+        }
         viewModelScope.launch {
             val current = _project.value
             _progress.value = RenderProgress(true, 1, "Assistant", "Starting script-to-video pipeline...")
@@ -546,6 +694,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             language = _settings.value.defaultLanguage,
             colorGrade = _settings.value.colorGrade
         )
+        _agentMessages.value = listOf(createAgentWelcomeMessage())
         _progress.value = RenderProgress()
         _statusBanner.value = "New project started."
     }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -78,6 +79,7 @@ fun TopicVideoStudioRoot(vm: StudioViewModel = viewModel()) {
     val settings by vm.settings.collectAsState()
     val progress by vm.progress.collectAsState()
     val banner by vm.statusBanner.collectAsState()
+    val agentMessages by vm.agentMessages.collectAsState()
 
     Scaffold(
         containerColor = BgObsidian,
@@ -87,7 +89,7 @@ fun TopicVideoStudioRoot(vm: StudioViewModel = viewModel()) {
                 title = {
                     Column {
                         Text(
-                            "TOPIC VIDEO STUDIO",
+                            "MEER VIDEO AGENT",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary,
@@ -112,18 +114,24 @@ fun TopicVideoStudioRoot(vm: StudioViewModel = viewModel()) {
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.EditNote, contentDescription = "Script") },
-                    label = { Text("Script") }
+                    icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "Agent") },
+                    label = { Text("Agent") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.MovieCreation, contentDescription = "Preview") },
-                    label = { Text("Preview") }
+                    icon = { Icon(Icons.Default.EditNote, contentDescription = "Script") },
+                    label = { Text("Script") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Default.MovieCreation, contentDescription = "Preview") },
+                    label = { Text("Preview") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
                     label = { Text("Settings") }
                 )
@@ -215,14 +223,128 @@ fun TopicVideoStudioRoot(vm: StudioViewModel = viewModel()) {
             }
 
             when (selectedTab) {
-                0 -> ScriptTab(
+                0 -> AgentTab(project, agentMessages, vm)
+                1 -> ScriptTab(
                     project,
                     vm,
                     hasGeminiKey = settings.geminiApiKey.isNotBlank(),
-                    onGoPreview = { selectedTab = 1 }
+                    onGoPreview = { selectedTab = 2 },
+                    onGoAgent = { selectedTab = 0 }
                 )
-                1 -> PreviewTab(project, vm)
-                2 -> SettingsTab(settings, vm)
+                2 -> PreviewTab(project, vm)
+                3 -> SettingsTab(settings, vm)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentTab(
+    project: VideoProject,
+    messages: List<AgentMessage>,
+    vm: StudioViewModel
+) {
+    val context = LocalContext.current
+    val listState = rememberLazyListState()
+    var task by remember { mutableStateOf("") }
+    val submit = {
+        val request = task.trim()
+        if (request.isNotBlank()) {
+            vm.submitAgentTask(request)
+            task = ""
+        }
+    }
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceSlate),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("VIDEO TASK AGENT", color = AccentCyan, fontWeight = FontWeight.Bold)
+                Text(
+                    "Topic dein: agent public web se source dhoondhega, licensed visuals/voiceover tayyar karega aur phone par MP4 render karega. Gemini key ho to AI script; bina key source-based editable draft. Web access read-only hai.",
+                    color = TextPrimary,
+                    fontSize = 12.sp
+                )
+                Text(
+                    if (project.scenes.isEmpty()) "Abhi koi existing scene render ke liye ready nahi."
+                    else "${project.scenes.size} scenes ready · ${project.title}",
+                    color = TextMuted,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(messages, key = { it.id }) { message ->
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start
+                ) {
+                    Surface(
+                        color = if (message.isUser) Color(0xFF164E63) else SurfaceSlate,
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text(
+                            message.text,
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+                    message.sources.forEach { source ->
+                        TextButton(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(source.url))
+                                try {
+                                    context.startActivity(intent)
+                                } catch (_: ActivityNotFoundException) {
+                                    Toast.makeText(context, "No browser app found to open this source.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        ) {
+                            Text("Open source: ${source.title}", color = AccentCyan, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = task,
+            onValueChange = { task = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Task, e.g. Create a video about Mars") },
+            minLines = 1,
+            maxLines = 3
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = submit,
+                enabled = task.isNotBlank(),
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black)
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Perform Task", fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(onClick = { vm.submitAgentTask("render") }, enabled = project.scenes.isNotEmpty()) {
+                Text("Render")
             }
         }
     }
@@ -233,7 +355,8 @@ private fun ScriptTab(
     project: VideoProject,
     vm: StudioViewModel,
     hasGeminiKey: Boolean,
-    onGoPreview: () -> Unit
+    onGoPreview: () -> Unit,
+    onGoAgent: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -328,7 +451,7 @@ private fun ScriptTab(
         Button(
             onClick = {
                 vm.createVideoAutomatically()
-                onGoPreview()
+                onGoAgent()
             },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black)

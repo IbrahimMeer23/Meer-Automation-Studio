@@ -1,20 +1,20 @@
-# Topic Video Studio (Android App — Kotlin + Jetpack Compose)
+# Meer Video Agent (Android App — Kotlin + Jetpack Compose)
 
-Topic ya poori script se cinematic **1080p MP4** video (`9:16` Shorts/Reels ya `16:9` YouTube, **30s se 20 minute** tak) seedha Android phone par banane aur Gallery me save karne wali app.
+Video tasks ko web research se lekar cinematic **1080p MP4** tak perform karne wali Android app. Render phone par hota hai aur output Gallery me save hota hai.
 
 ## APK Kaise Download Karein (GitHub Actions — Free)
 
-1. Is repo ko apne GitHub account par push karein (`main` ya `master` branch par).
-2. GitHub repo me **Actions** tab kholein.
-3. **"Build Android Debug APK"** workflow automatically run hoga (ya manually **Run workflow** dabayein).
-4. Build complete hone ke baad neeche **Artifacts** section se **`TopicVideoStudio-debug-apk`** ZIP download karein.
-5. ZIP extract karke `app-debug.apk` apne Android phone par install karein.
+1. GitHub repo me **Actions** tab kholein.
+2. **"Build Meer Video Agent APK"** workflow ko **Run workflow** se manually chalayein.
+3. Build complete hone ke baad **`MeerVideoAgent-v2-debug-apk`** artifact download karein.
+4. ZIP extract karke `app-debug.apk` apne Android phone par install karein.
 
 ## App Features
 
-- **3 Tabs:** `Script`, `Preview`, `Settings`.
+- **4 Tabs:** `Agent`, `Script`, `Preview`, `Settings`.
 - **Aspect Ratios & Length:** `9:16` (`1080×1920`) aur `16:9` (`1920×1080`), **30 second se 20 minute** tak (built-in **30s test script** shamil hai).
-- **One-tap Script-to-Video Assistant:** Topic ya pasted script se scenes banata hai, public media dhoondhta hai, on-device voiceover tayyar karta hai aur MP4 render karta hai.
+- **Task Agent:** `Create a video about Mars` jaisa task likhein; app public web source search karti hai, script/scenes banati hai, public visuals dhoondhti hai, on-device voiceover tayyar karti hai, aur MP4 render karti hai. `render` existing scenes ko export karta hai.
+- **Read-only Web Research:** Wikipedia ke public MediaWiki API se language-matched article extract liya jata hai; source link chat me aur CC BY-SA attribution video ke end-card me dikhte hain. Agent websites par login, post, purchase, ya arbitrary actions nahi karta.
 - **Keyless Public Media:** NASA video aur Wikimedia Commons ke sirf Public Domain / CC0 video aur images pehle try hote hain. Pexels/Pixabay keys optional hain; unavailable source par app clear fallback dikhati hai.
 - **No YouTube scraping:** Copyright/terms bypass karke video download nahi kiya jata. Aap apni Gallery se media chun sakte hain.
 - **Voiceover (Urdu, Hindi, English):**
@@ -30,7 +30,7 @@ Topic ya poori script se cinematic **1080p MP4** video (`9:16` Shorts/Reels ya `
 - Apni free keys (`Gemini`, `Pexels`, `Pixabay`) sirf app ke **Settings** tab me dalein:
   - Keys `EncryptedSharedPreferences` (**AES-256**) ke zariye phone par safely encrypt hoti hain.
   - Screen par masked (`••••`) rehti hain aur eye toggle button se hi dekhi ja sakti hain.
-- Topic se AI script banane ke liye Gemini API key Settings me save karein. Key/quota na ho to app editable offline draft banati hai; publish se pehle facts verify karein.
+- Gemini key ho to topic script model se generate hoti hai. Key/quota na ho to app researched article ke text se editable source-based draft banati hai; ye local generative AI model nahi hai. Source credit video ke end-card me add hota hai.
 - Pollinations image fallback optional hai aur default se off rehta hai; stock/public-media results ko pehle priority milti hai.
 
 ## Local Build (Android Studio)
