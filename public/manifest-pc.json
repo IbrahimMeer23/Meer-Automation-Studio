@@ -1,0 +1,32 @@
+{
+  "id": "/pc",
+  "name": "Windows 11 Cloud PC — Mr Meerz",
+  "short_name": "Win11 PC",
+  "description": "Windows 11 Desktop PC with Cloud Chrome, Normal Browser, Chromebook Apps, and Offline Support.",
+  "start_url": "/pc",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "theme_color": "#091224",
+  "background_color": "#091224",
+  "icons": [
+    {
+      "src": "/win11-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/win11-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/win11-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

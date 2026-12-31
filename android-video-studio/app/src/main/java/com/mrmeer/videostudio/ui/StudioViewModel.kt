@@ -1,0 +1,397 @@
+package com.mrmeer.videostudio.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mrmeer.videostudio.VideoStudioApp
+import com.mrmeer.videostudio.model.ApiSettings
+import com.mrmeer.videostudio.model.AspectRatioMode
+import com.mrmeer.videostudio.model.ColorGradePreset
+import com.mrmeer.videostudio.model.RenderProgress
+import com.mrmeer.videostudio.model.SceneItem
+import com.mrmeer.videostudio.model.VideoProject
+import com.mrmeer.videostudio.model.VisualSourceType
+import com.mrmeer.videostudio.model.VoiceLanguage
+import com.mrmeer.videostudio.render.FrameVideoRenderer
+import com.mrmeer.videostudio.service.GeminiRateLimitException
+import com.mrmeer.videostudio.service.GeminiService
+import com.mrmeer.videostudio.service.StockMediaService
+import com.mrmeer.videostudio.service.VoiceoverService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+
+class StudioViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as VideoStudioApp
+    private val settingsStore = app.settingsStore
+    private val checkpointStore = app.checkpointStore
+
+    private val geminiService = GeminiService()
+    private val stockMediaService = StockMediaService(File(app.filesDir, "media_cache"))
+    private val voiceoverService = VoiceoverService(app, geminiService)
+    private val renderer = FrameVideoRenderer(app)
+
+    private val _settings = MutableStateFlow(settingsStore.load())
+    val settings: StateFlow<ApiSettings> = _settings.asStateFlow()
+
+    private val _project = MutableStateFlow(
+        checkpointStore.load() ?: VideoProject(
+            aspectRatio = _settings.value.defaultRatio,
+            language = _settings.value.defaultLanguage,
+            colorGrade = _settings.value.colorGrade
+        )
+    )
+    val project: StateFlow<VideoProject> = _project.asStateFlow()
+
+    private val _progress = MutableStateFlow(RenderProgress())
+    val progress: StateFlow<RenderProgress> = _progress.asStateFlow()
+
+    private val _statusBanner = MutableStateFlow<String?>(null)
+    val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    fun dismissBanner() {
+        _statusBanner.value = null
+    }
+
+    fun updateSettings(newSettings: ApiSettings) {
+        _settings.value = newSettings
+        settingsStore.save(newSettings)
+        _project.update {
+            it.copy(
+                colorGrade = newSettings.colorGrade,
+                language = newSettings.defaultLanguage,
+                aspectRatio = newSettings.defaultRatio
+            )
+        }
+        checkpointStore.save(_project.value)
+    }
+
+    fun clearSavedApiKeys() {
+        settingsStore.clearAllKeys()
+        _settings.value = settingsStore.load()
+        _statusBanner.value = "All API keys removed from device storage."
+    }
+
+    fun updateProjectMeta(
+        topic: String? = null,
+        fullScript: String? = null,
+        aspectRatio: AspectRatioMode? = null,
+        durationSec: Int? = null,
+        language: VoiceLanguage? = null,
+        colorGrade: ColorGradePreset? = null
+    ) {
+        _project.update {
+            it.copy(
+                topic = topic ?: it.topic,
+                fullScript = fullScript ?: it.fullScript,
+                aspectRatio = aspectRatio ?: it.aspectRatio,
+                targetDurationSec = (durationSec ?: it.targetDurationSec).coerceIn(30, 1200),
+                language = language ?: it.language,
+                colorGrade = colorGrade ?: it.colorGrade
+            )
+        }
+        checkpointStore.save(_project.value)
+    }
+
+    fun loadDemo30sScript() {
+        val demoTopic = "Why Deep Ocean Creatures Glow in the Dark"
+        val demoScript = """
+            Kya aap ne kabhi socha hai ke samandar ki gehrai me andhera hone ke bawajood janwar kaise chamakte hain?
+            Is hairan kun taqat ko bioluminescence kehte hain — jo 75% deep-sea creatures me paayi jati hai.
+            Yeh roshni shikar pakarne, dushman ko darane aur apne sathiyon se baat karne ke kaam aati hai.
+            Suraj ki ek bhi kiran 1000 meter se neeche nahi pahunchti, isliye yeh khud apna light bulb ban jate hain.
+            Aglay safar ke liye ready raho — samandar abhi bhi insaanon se zyada raaz chhupa kar rakhta hai!
+        """.trimIndent()
+        val scenes = geminiService.splitScriptIntoScenes(demoScript, 30)
+        _project.update {
+            it.copy(
+                title = "Deep Ocean Glow (30s Test)",
+                topic = demoTopic,
+                fullScript = demoScript,
+                targetDurationSec = 30,
+                language = VoiceLanguage.URDU,
+                aspectRatio = AspectRatioMode.PORTRAIT_9_16,
+                scenes = scenes,
+                lastCompletedStep = "script_ready",
+                rateLimitNotice = null
+            )
+        }
+        checkpointStore.save(_project.value)
+        _statusBanner.value = "30-second test script loaded! Go to Preview or tap Prepare Assets."
+    }
+
+    fun generateScriptFromTopic() {
+        val p = _project.value
+        val s = _settings.value
+        if (p.topic.isBlank() && p.fullScript.isBlank()) {
+            _statusBanner.value = "Pehle topic likhein ya poori script paste karein."
+            return
+        }
+        viewModelScope.launch {
+            _progress.value = RenderProgress(true, 15, "Script", "Writing script & breaking scenes...")
+            try {
+                val (script, scenes) = if (p.fullScript.isNotBlank() && p.topic.isBlank()) {
+                    p.fullScript to geminiService.splitScriptIntoScenes(p.fullScript, p.targetDurationSec)
+                } else {
+                    geminiService.generateScriptAndScenes(
+                        apiKey = s.geminiApiKey,
+                        topic = p.topic,
+                        targetDurationSec = p.targetDurationSec,
+                        language = p.language
+                    )
+                }
+                _project.update {
+                    it.copy(
+                        title = p.topic.ifBlank { "Custom Script Video" }.take(36),
+                        fullScript = script,
+                        scenes = scenes,
+                        lastCompletedStep = "script_ready",
+                        rateLimitNotice = if (s.geminiApiKey.isBlank()) {
+                            "No Gemini key set — created offline editable template. Add free Gemini key in Settings for AI scripts."
+                        } else null
+                    )
+                }
+                checkpointStore.save(_project.value)
+                _progress.value = RenderProgress(false, 100, "Ready", "${scenes.size} scenes created.")
+                _statusBanner.value = "${scenes.size} scenes ready! Preview tab me visuals check ya swap kar sakte ho."
+            } catch (e: GeminiRateLimitException) {
+                val fallback = geminiService.splitScriptIntoScenes(
+                    p.fullScript.ifBlank { p.topic },
+                    p.targetDurationSec
+                )
+                _project.update {
+                    it.copy(
+                        scenes = fallback,
+                        lastCompletedStep = "script_ready",
+                        rateLimitNotice = "Gemini script quota limit hit — switched to local scene splitter."
+                    )
+                }
+                checkpointStore.save(_project.value)
+                _progress.value = RenderProgress(false, 0, "", "", error = e.message, canResume = true)
+            } catch (e: Exception) {
+                _progress.value = RenderProgress(false, 0, "", "", error = e.message ?: "Script error", canResume = true)
+            }
+        }
+    }
+
+    /**
+     * Fetches stock visuals (no repeats!) & generates voiceover per scene,
+     * saving checkpoint after EVERY single scene so errors resume seamlessly.
+     */
+    fun prepareAssets(resumeOnlyMissing: Boolean = true) {
+        val current = _project.value
+        val s = _settings.value
+        if (current.scenes.isEmpty()) {
+            _statusBanner.value = "Pehle Script tab me scenes banayein."
+            return
+        }
+        viewModelScope.launch {
+            _progress.value = RenderProgress(true, 5, "Assets", "Downloading clips & generating voiceover...")
+            val updatedScenes = current.scenes.toMutableList()
+            val usedIds = current.usedMediaIds.toMutableSet()
+            var notice: String? = null
+            val audioDir = File(app.filesDir, "audio_cache").apply { mkdirs() }
+
+            for (i in updatedScenes.indices) {
+                val sc = updatedScenes[i]
+                val pct = 5 + ((i.toFloat() / updatedScenes.size) * 85).toInt()
+                _progress.value = RenderProgress(true, pct, "Scene ${i + 1}/${updatedScenes.size}", "Fetching visual & voice...")
+
+                var nextScene = sc
+                val needsVisual = !resumeOnlyMissing || sc.localPath.isNullOrBlank() || !File(sc.localPath).exists()
+                if (needsVisual) {
+                    val resolved = stockMediaService.fetchBestVisual(sc, s, current.aspectRatio, usedIds)
+                    nextScene = if (resolved != null) {
+                        nextScene.copy(
+                            visualSource = resolved.source,
+                            mediaId = resolved.mediaId,
+                            mediaUrl = resolved.url,
+                            localPath = resolved.localFile.absolutePath,
+                            isVideo = resolved.isVideo,
+                            errorNote = null
+                        )
+                    } else {
+                        nextScene.copy(
+                            visualSource = VisualSourceType.FALLBACK_GRADIENT,
+                            errorNote = "No free stock match (add Pexels/Pixabay key in Settings or attach file)"
+                        )
+                    }
+                }
+
+                val needsAudio = !resumeOnlyMissing || sc.audioPath.isNullOrBlank() || !File(sc.audioPath).exists()
+                if (needsAudio && sc.narrationText.isNotBlank()) {
+                    val wavTarget = File(audioDir, "voice_${sc.id}.wav")
+                    val vr = voiceoverService.synthesizeScene(sc.narrationText, current.language, s, wavTarget)
+                    if (vr.rateLimitWarning != null) notice = vr.rateLimitWarning
+                    nextScene = nextScene.copy(
+                        audioPath = vr.wavFile.absolutePath,
+                        voiceUsed = vr.engineUsed
+                    )
+                }
+
+                updatedScenes[i] = nextScene
+                // Save checkpoint after every single scene!
+                _project.update {
+                    it.copy(
+                        scenes = updatedScenes.toList(),
+                        usedMediaIds = usedIds.toSet(),
+                        lastCompletedStep = "assets_scene_$i",
+                        rateLimitNotice = notice ?: it.rateLimitNotice
+                    )
+                }
+                checkpointStore.save(_project.value)
+            }
+
+            _project.update { it.copy(lastCompletedStep = "assets_ready") }
+            checkpointStore.save(_project.value)
+            _progress.value = RenderProgress(false, 100, "Assets Ready", "All scenes prepared! Tap Export 1080p MP4.")
+        }
+    }
+
+    fun replaceSceneFromGallery(sceneId: String, uri: Uri, isVideo: Boolean) {
+        viewModelScope.launch {
+            val localFile = copyUriToCache(uri, if (isVideo) "user_${sceneId}.mp4" else "user_${sceneId}.jpg")
+            if (localFile == null) {
+                _statusBanner.value = "File copy failed."
+                return@launch
+            }
+            _project.update { p ->
+                p.copy(
+                    scenes = p.scenes.map { sc ->
+                        if (sc.id == sceneId) {
+                            sc.copy(
+                                visualSource = VisualSourceType.USER_FILE,
+                                localPath = localFile.absolutePath,
+                                mediaId = "user_${System.currentTimeMillis()}",
+                                isVideo = isVideo,
+                                errorNote = null
+                            )
+                        } else sc
+                    }
+                )
+            }
+            checkpointStore.save(_project.value)
+            _statusBanner.value = "Scene clip updated from Gallery!"
+        }
+    }
+
+    fun researchSceneVisual(sceneId: String) {
+        val p = _project.value
+        val s = _settings.value
+        val target = p.scenes.find { it.id == sceneId } ?: return
+        viewModelScope.launch {
+            _progress.value = RenderProgress(true, 30, "Swapping Visual", "Searching fresh non-duplicate clip...")
+            val used = p.usedMediaIds.toMutableSet()
+            val resolved = stockMediaService.fetchBestVisual(target, s, p.aspectRatio, used)
+            if (resolved != null) {
+                _project.update { proj ->
+                    proj.copy(
+                        usedMediaIds = used,
+                        scenes = proj.scenes.map { sc ->
+                            if (sc.id == sceneId) {
+                                sc.copy(
+                                    visualSource = resolved.source,
+                                    mediaId = resolved.mediaId,
+                                    mediaUrl = resolved.url,
+                                    localPath = resolved.localFile.absolutePath,
+                                    isVideo = resolved.isVideo,
+                                    errorNote = null
+                                )
+                            } else sc
+                        }
+                    )
+                }
+                checkpointStore.save(_project.value)
+                _statusBanner.value = "Swapped clip (${resolved.source.label})"
+            } else {
+                _statusBanner.value = "No fresh match found — try changing visual keywords or uploading a file."
+            }
+            _progress.value = RenderProgress(false, 0, "", "")
+        }
+    }
+
+    fun updateSceneCaption(sceneId: String, newCaption: String, newQuery: String) {
+        _project.update { p ->
+            p.copy(
+                scenes = p.scenes.map {
+                    if (it.id == sceneId) it.copy(captionText = newCaption, visualQuery = newQuery) else it
+                }
+            )
+        }
+        checkpointStore.save(_project.value)
+    }
+
+    fun renderFinal1080pMp4() {
+        val p = _project.value
+        val s = _settings.value
+        if (p.scenes.isEmpty()) {
+            _statusBanner.value = "No scenes to render."
+            return
+        }
+        viewModelScope.launch {
+            _progress.value = RenderProgress(true, 5, "Exporting", "Starting 1080p hardware MP4 render...")
+            try {
+                val out = renderer.renderProjectToMp4(
+                    project = p,
+                    musicVolume = s.musicVolume,
+                    voiceVolume = s.voiceVolume,
+                    captionFontScale = s.captionFontScale,
+                    onProgress = { pct, detail ->
+                        _progress.value = RenderProgress(true, pct, "Rendering 1080p MP4", detail)
+                    }
+                )
+                _project.update {
+                    it.copy(
+                        outputVideoPath = out.videoFile.absolutePath,
+                        outputThumbnailPath = out.thumbnailFile.absolutePath,
+                        galleryUri = out.galleryUri,
+                        lastCompletedStep = "completed"
+                    )
+                }
+                checkpointStore.save(_project.value)
+                _progress.value = RenderProgress(false, 100, "Completed", "Saved to Movies/TopicVideoStudio!")
+                _statusBanner.value = "Video saved to Phone Gallery (Movies/TopicVideoStudio)!"
+            } catch (e: Exception) {
+                _progress.value = RenderProgress(
+                    isRunning = false,
+                    percent = 0,
+                    stageLabel = "Render Interrupted",
+                    detail = "",
+                    error = e.message ?: "Export error",
+                    canResume = true
+                )
+            }
+        }
+    }
+
+    fun resetProject() {
+        checkpointStore.clear()
+        _project.value = VideoProject(
+            aspectRatio = _settings.value.defaultRatio,
+            language = _settings.value.defaultLanguage,
+            colorGrade = _settings.value.colorGrade
+        )
+        _progress.value = RenderProgress()
+        _statusBanner.value = "New project started."
+    }
+
+    private suspend fun copyUriToCache(uri: Uri, name: String): File? = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val out = File(app.filesDir, "user_media/$name").apply { parentFile?.mkdirs() }
+            app.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(out).use { output -> input.copyTo(output) }
+            }
+            out.takeIf { it.exists() && it.length() > 0 }
+        } catch (_: Exception) {
+            null
+        }
+    }
+}

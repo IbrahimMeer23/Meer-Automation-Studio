@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WORLD DRIVE — Open-World Driving Simulator</title>
+    <meta name="description" content="Explore a vast connected 3D open world with cities, forests, deserts, coastlines, mountains, and countryside in 10 customizable vehicles." />
+    <meta property="og:title" content="WORLD DRIVE — Open-World Driving Simulator" />
+    <meta property="og:description" content="Free-roam 3D driving simulator featuring dynamic weather, day-night cycle, petrol stations, garage customization, and synthesized engine audio." />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#070B12" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>html,body,#root{margin:0;padding:0;min-height:100vh;background:#070B12;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;overflow:hidden;}</style>
+  </head>
+  <body class="bg-[#070B12] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-white">
+    <div id="root">
+      <div id="boot-fallback" style="min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;background:#070B12;color:#e2e8f0;padding:24px;text-align:center;">
+        <div id="boot-title" style="font-size:12px;letter-spacing:0.3em;text-transform:uppercase;color:#f59e0b;font-weight:700;">WORLD DRIVE</div>
+        <div id="boot-msg" style="font-size:16px;font-weight:600;">Initializing Open-World 3D Engine...</div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var path = window.location.pathname || '/';
+        var titleEl = document.getElementById('boot-title');
+        var msgEl = document.getElementById('boot-msg');
+        if (path.indexOf('/studio') === 0) {
+          document.title = 'Mr Meer Official — Video Producer Studio';
+          if (titleEl) titleEl.textContent = 'MR MEER OFFICIAL · STUDIO';
+          if (msgEl) msgEl.textContent = 'Loading Video Producer Studio...';
+        } else if (path.indexOf('/mumbai') === 0) {
+          if (titleEl) titleEl.textContent = 'MODI MUMBAI STREETS 3D';
+          if (msgEl) msgEl.textContent = 'Loading 3D Game Engine...';
+        } else if (path.indexOf('/vice-city') === 0 || path.indexOf('/race') === 0) {
+          if (titleEl) titleEl.textContent = 'VICE METROPOLIS 3D';
+          if (msgEl) msgEl.textContent = 'Loading 3D Racing Engine...';
+        } else if (path.indexOf('/horror') === 0) {
+          if (titleEl) titleEl.textContent = 'KALI HAVELI: DEAD SILENCE';
+          if (msgEl) msgEl.textContent = 'Loading 3D Horror Engine...';
+        }
+        window.addEventListener('error', function(ev) {
+          var el = document.getElementById('boot-msg');
+          if (el) el.textContent = 'Load issue: ' + (ev.message || 'Please reload');
+        });
+      })();
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

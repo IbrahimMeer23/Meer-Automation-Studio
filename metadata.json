@@ -1,0 +1,6 @@
+{
+  "name": "Mr Meerz Official — Video Producer Studio",
+  "description": "Automated YouTube Video Producer Studio for Mr Meerz Official featuring Faceless Documentary Production, Auto-Dubbing, and Pro Reaction Video Rendering.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
