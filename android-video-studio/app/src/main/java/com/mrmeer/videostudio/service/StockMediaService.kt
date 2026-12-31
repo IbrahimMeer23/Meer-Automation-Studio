@@ -23,15 +23,11 @@ data class ResolvedVisual(
 )
 
 /**
- * Priority visual resolver with strict no-repeat tracking:
- * 1) Pexels licensed stock video (free API key in Settings)
- * 2) Pixabay licensed stock video (free API key in Settings)
- * 3) NASA public-domain video (no key required)
- * 4) Optional free AI image (Pollinations)
- * 5) Pexels / Pixabay free stock image
+ * Keyless public-domain media is preferred; API-key sources remain optional.
  */
 class StockMediaService(private val cacheDir: File) {
 
+    private val maxDownloadBytes = 64L * 1024L * 1024L
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
@@ -50,32 +46,86 @@ class StockMediaService(private val cacheDir: File) {
         val q = scene.visualQuery.ifBlank { "cinematic sky city" }
         val encoded = URLEncoder.encode(q, "UTF-8")
 
-        // 1. Pexels Video
+        // Keyless official/public-domain sources first.
+        tryNasaVideo(encoded, usedIds, scene.id)?.let { return@withContext it }
+        tryCommonsMedia(q, true, usedIds, scene.id)?.let { return@withContext it }
+        tryCommonsMedia(q, false, usedIds, scene.id)?.let { return@withContext it }
+
+        // Optional licensed stock APIs when the user has configured a key.
         if (settings.pexelsApiKey.isNotBlank()) {
             tryPexelsVideo(encoded, settings.pexelsApiKey, ratio, usedIds, scene.id)?.let { return@withContext it }
+            tryPexelsImage(encoded, settings.pexelsApiKey, ratio, usedIds, scene.id)?.let { return@withContext it }
         }
-
-        // 2. Pixabay Video
         if (settings.pixabayApiKey.isNotBlank()) {
             tryPixabayVideo(encoded, settings.pixabayApiKey, usedIds, scene.id)?.let { return@withContext it }
+            tryPixabayImage(encoded, settings.pixabayApiKey, usedIds, scene.id)?.let { return@withContext it }
         }
 
-        // 3. NASA Public Domain Video (zero key required!)
-        tryNasaVideo(encoded, usedIds, scene.id)?.let { return@withContext it }
-
-        // 4. Optional Free AI Image (Pollinations)
+        // AI images are an opt-in fallback, not represented as stock media.
         if (settings.enableFreeAiImages) {
             tryPollinationsImage(scene.visualQuery, ratio, usedIds, scene.id)?.let { return@withContext it }
         }
 
-        // 5. Stock Images fallback (Pexels -> Pixabay)
-        if (settings.pexelsApiKey.isNotBlank()) {
-            tryPexelsImage(encoded, settings.pexelsApiKey, ratio, usedIds, scene.id)?.let { return@withContext it }
-        }
-        if (settings.pixabayApiKey.isNotBlank()) {
-            tryPixabayImage(encoded, settings.pixabayApiKey, usedIds, scene.id)?.let { return@withContext it }
-        }
+        null
+    }
 
+    private fun tryCommonsMedia(
+        query: String,
+        video: Boolean,
+        usedIds: MutableSet<String>,
+        sceneId: String
+    ): ResolvedVisual? = try {
+        val searchTerm = if (video) "filetype:video $query" else "filetype:bitmap $query"
+        val encoded = URLEncoder.encode(searchTerm, "UTF-8")
+        val req = Request.Builder()
+            .url(
+                "https://commons.wikimedia.org/w/api.php?action=query&generator=search" +
+                    "&gsrsearch=$encoded&gsrnamespace=6&gsrlimit=10" +
+                    "&prop=imageinfo&iiprop=url%7Cmime%7Cextmetadata&format=json&formatversion=2"
+            )
+            .header("User-Agent", "TopicVideoStudio/1.0 (https://github.com/IbrahimMeer23/Meer-Automation-Studio)")
+            .build()
+        client.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return null
+            val pages = JSONObject(res.body?.string().orEmpty())
+                .optJSONObject("query")?.optJSONArray("pages") ?: return null
+            for (i in 0 until pages.length()) {
+                val page = pages.optJSONObject(i) ?: continue
+                val mediaId = "commons_${page.optString("pageid")}"
+                if (mediaId in usedIds) continue
+                val info = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
+                val mime = info.optString("mime")
+                if (video != mime.startsWith("video/")) continue
+                val metadata = info.optJSONObject("extmetadata") ?: continue
+                val license = metadata.optJSONObject("LicenseShortName")?.optString("value").orEmpty()
+                if (!license.contains("CC0", ignoreCase = true) &&
+                    !license.contains("Public domain", ignoreCase = true)
+                ) continue
+
+                val mediaUrl = info.optString("url").takeIf { it.startsWith("https://") } ?: continue
+                val extension = mediaUrl.substringBefore('?').substringAfterLast('.', "").lowercase()
+                val supportedExtensions = if (video) {
+                    setOf("mp4", "webm")
+                } else {
+                    setOf("jpg", "jpeg", "png", "webp")
+                }
+                if (extension !in supportedExtensions) continue
+
+                val file = File(cacheDir, "scene_${sceneId}_commons.$extension")
+                if (downloadFile(mediaUrl, file)) {
+                    usedIds.add(mediaId)
+                    return ResolvedVisual(
+                        source = if (video) VisualSourceType.COMMONS_VIDEO else VisualSourceType.COMMONS_IMAGE,
+                        mediaId = mediaId,
+                        url = mediaUrl,
+                        localFile = file,
+                        isVideo = video
+                    )
+                }
+            }
+            null
+        }
+    } catch (_: Exception) {
         null
     }
 
@@ -303,9 +353,27 @@ class StockMediaService(private val cacheDir: File) {
                 .build()
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return false
-                val stream = res.body?.byteStream() ?: return false
+                val body = res.body ?: return false
+                if (body.contentLength() > maxDownloadBytes) return false
+                val stream = body.byteStream()
+                var downloadedBytes = 0L
+                var tooLarge = false
                 FileOutputStream(outFile).use { fos ->
-                    stream.copyTo(fos)
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read < 0) break
+                        downloadedBytes += read
+                        if (downloadedBytes > maxDownloadBytes) {
+                            tooLarge = true
+                            break
+                        }
+                        fos.write(buffer, 0, read)
+                    }
+                }
+                if (tooLarge) {
+                    outFile.delete()
+                    return false
                 }
                 outFile.exists() && outFile.length() > 4096
             }

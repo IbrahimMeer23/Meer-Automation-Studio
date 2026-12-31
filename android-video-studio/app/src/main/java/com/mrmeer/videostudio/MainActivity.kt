@@ -325,6 +325,19 @@ private fun ScriptTab(
             Text("Write Topic Script / Split Pasted Script", fontWeight = FontWeight.Bold)
         }
 
+        Button(
+            onClick = {
+                vm.createVideoAutomatically()
+                onGoPreview()
+            },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black)
+        ) {
+            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Create Full Video Automatically", fontWeight = FontWeight.Bold)
+        }
+
         if (project.scenes.isNotEmpty()) {
             Button(
                 onClick = {

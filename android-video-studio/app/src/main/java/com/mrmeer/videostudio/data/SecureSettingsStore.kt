@@ -41,7 +41,7 @@ class SecureSettingsStore(context: Context) {
             geminiApiKey = prefs.getString("gemini_key", "") ?: "",
             pexelsApiKey = prefs.getString("pexels_key", "") ?: "",
             pixabayApiKey = prefs.getString("pixabay_key", "") ?: "",
-            enableFreeAiImages = prefs.getBoolean("enable_free_ai_images", true),
+            enableFreeAiImages = prefs.getBoolean("enable_free_ai_images", false),
             geminiVoiceName = prefs.getString("gemini_voice", "Charon") ?: "Charon",
             voiceEngine = enumOrDefault(
                 prefs.getString("voice_engine", null),

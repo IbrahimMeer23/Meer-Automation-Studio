@@ -131,66 +131,76 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun generateScriptFromTopic() {
         val p = _project.value
-        val s = _settings.value
         if (p.topic.isBlank() && p.fullScript.isBlank()) {
             _statusBanner.value = "Pehle topic likhein ya poori script paste karein."
             return
         }
         viewModelScope.launch {
-            _progress.value = RenderProgress(true, 15, "Script", "Writing script & breaking scenes...")
-            try {
-                val (script, scenes) = if (p.fullScript.isNotBlank() && p.topic.isBlank()) {
-                    p.fullScript to geminiService.splitScriptIntoScenes(p.fullScript, p.targetDurationSec)
-                } else {
-                    geminiService.generateScriptAndScenes(
-                        apiKey = s.geminiApiKey,
-                        topic = p.topic,
-                        targetDurationSec = p.targetDurationSec,
-                        language = p.language
-                    )
-                }
-                _project.update {
-                    it.copy(
-                        title = p.topic.ifBlank { "Custom Script Video" }.take(36),
-                        fullScript = script,
-                        scenes = scenes,
-                        lastCompletedStep = "script_ready",
-                        rateLimitNotice = if (s.geminiApiKey.isBlank()) {
-                            "No Gemini key set — created offline editable template. Add free Gemini key in Settings for AI scripts."
-                        } else null
-                    )
-                }
-                checkpointStore.save(_project.value)
-                _progress.value = RenderProgress(false, 100, "Ready", "${scenes.size} scenes created.")
-                _statusBanner.value = "${scenes.size} scenes ready! Preview tab me visuals check ya swap kar sakte ho."
-            } catch (e: GeminiRateLimitException) {
-                val (script, fallback) = geminiService.buildOfflineScriptAndScenes(
-                    topic = p.topic,
-                    targetDurationSec = p.targetDurationSec,
-                    language = p.language
+            generateScriptNow(p)
+        }
+    }
+
+    private suspend fun generateScriptNow(project: VideoProject): Boolean {
+        val currentSettings = _settings.value
+        _progress.value = RenderProgress(true, 15, "Script", "Writing script & breaking scenes...")
+        return try {
+            val (script, scenes) = if (project.fullScript.isNotBlank() && project.topic.isBlank()) {
+                project.fullScript to geminiService.splitScriptIntoScenes(
+                    project.fullScript,
+                    project.targetDurationSec
                 )
-                _project.update {
-                    it.copy(
-                        title = p.topic.take(36),
-                        fullScript = script,
-                        scenes = fallback,
-                        lastCompletedStep = "script_ready",
-                        rateLimitNotice = "Gemini quota limit hit — an editable offline draft was created. Verify facts before publishing."
-                    )
-                }
-                checkpointStore.save(_project.value)
-                _progress.value = RenderProgress(false, 100, "Script Ready", "Offline topic draft created.")
-                _statusBanner.value = "AI quota limit hit. An editable draft for your topic is ready; check it before publishing."
-            } catch (e: Exception) {
-                _progress.value = RenderProgress(
-                    false,
-                    0,
-                    "Script generation failed",
-                    "",
-                    error = e.message ?: "Script error",
-                    canResume = true
+            } else {
+                geminiService.generateScriptAndScenes(
+                    apiKey = currentSettings.geminiApiKey,
+                    topic = project.topic,
+                    targetDurationSec = project.targetDurationSec,
+                    language = project.language
                 )
             }
+            _project.update {
+                it.copy(
+                    title = project.topic.ifBlank { "Custom Script Video" }.take(36),
+                    fullScript = script,
+                    scenes = scenes,
+                    lastCompletedStep = "script_ready",
+                    rateLimitNotice = if (currentSettings.geminiApiKey.isBlank()) {
+                        "No Gemini key set — created offline editable template. Add a key in Settings for AI scripts."
+                    } else null
+                )
+            }
+            checkpointStore.save(_project.value)
+            _progress.value = RenderProgress(false, 100, "Ready", "${scenes.size} scenes created.")
+            _statusBanner.value = "${scenes.size} scenes ready."
+            true
+        } catch (_: GeminiRateLimitException) {
+            val (script, scenes) = geminiService.buildOfflineScriptAndScenes(
+                topic = project.topic,
+                targetDurationSec = project.targetDurationSec,
+                language = project.language
+            )
+            _project.update {
+                it.copy(
+                    title = project.topic.take(36),
+                    fullScript = script,
+                    scenes = scenes,
+                    lastCompletedStep = "script_ready",
+                    rateLimitNotice = "Gemini quota limit hit — editable offline draft created. Verify facts before publishing."
+                )
+            }
+            checkpointStore.save(_project.value)
+            _progress.value = RenderProgress(false, 100, "Script Ready", "Offline topic draft created.")
+            _statusBanner.value = "AI quota limit hit. An editable topic draft is ready; verify facts before publishing."
+            true
+        } catch (e: Exception) {
+            _progress.value = RenderProgress(
+                false,
+                0,
+                "Script generation failed",
+                "",
+                error = e.message ?: "Script error",
+                canResume = true
+            )
+            false
         }
     }
 
@@ -199,14 +209,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      * saving checkpoint after EVERY single scene so errors resume seamlessly.
      */
     fun prepareAssets(resumeOnlyMissing: Boolean = true) {
-        val current = _project.value
-        val s = _settings.value
-        if (current.scenes.isEmpty()) {
+        if (_project.value.scenes.isEmpty()) {
             _statusBanner.value = "Pehle Script tab me scenes banayein."
             return
         }
         viewModelScope.launch {
-            _progress.value = RenderProgress(true, 5, "Assets", "Downloading clips & generating voiceover...")
+            prepareAssetsNow(resumeOnlyMissing)
+        }
+    }
+
+    private suspend fun prepareAssetsNow(resumeOnlyMissing: Boolean): Boolean {
+        val current = _project.value
+        val currentSettings = _settings.value
+        if (current.scenes.isEmpty()) {
+            _statusBanner.value = "Pehle Script tab me scenes banayein."
+            return false
+        }
+        return try {
+            _progress.value = RenderProgress(true, 5, "Assets", "Finding free media & preparing voiceover...")
             val updatedScenes = current.scenes.toMutableList()
             val usedIds = current.usedMediaIds.toMutableSet()
             var notice: String? = null
@@ -215,12 +235,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             for (i in updatedScenes.indices) {
                 val sc = updatedScenes[i]
                 val pct = 5 + ((i.toFloat() / updatedScenes.size) * 85).toInt()
-                _progress.value = RenderProgress(true, pct, "Scene ${i + 1}/${updatedScenes.size}", "Fetching visual & voice...")
+                _progress.value = RenderProgress(
+                    true,
+                    pct,
+                    "Scene ${i + 1}/${updatedScenes.size}",
+                    "Finding a free visual & preparing voice..."
+                )
 
                 var nextScene = sc
                 val needsVisual = !resumeOnlyMissing || sc.localPath.isNullOrBlank() || !File(sc.localPath).exists()
                 if (needsVisual) {
-                    val resolved = stockMediaService.fetchBestVisual(sc, s, current.aspectRatio, usedIds)
+                    val resolved = stockMediaService.fetchBestVisual(
+                        sc,
+                        currentSettings,
+                        current.aspectRatio,
+                        usedIds
+                    )
                     nextScene = if (resolved != null) {
                         nextScene.copy(
                             visualSource = resolved.source,
@@ -233,7 +263,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     } else {
                         nextScene.copy(
                             visualSource = VisualSourceType.FALLBACK_GRADIENT,
-                            errorNote = "No free stock match (add Pexels/Pixabay key in Settings or attach file)"
+                            errorNote = "No matching public stock media found. Try different visual keywords or choose a file."
                         )
                     }
                 }
@@ -241,16 +271,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val needsAudio = !resumeOnlyMissing || sc.audioPath.isNullOrBlank() || !File(sc.audioPath).exists()
                 if (needsAudio && sc.narrationText.isNotBlank()) {
                     val wavTarget = File(audioDir, "voice_${sc.id}.wav")
-                    val vr = voiceoverService.synthesizeScene(sc.narrationText, current.language, s, wavTarget)
-                    if (vr.rateLimitWarning != null) notice = vr.rateLimitWarning
+                    val result = voiceoverService.synthesizeScene(
+                        sc.narrationText,
+                        current.language,
+                        currentSettings,
+                        wavTarget
+                    )
+                    if (result.rateLimitWarning != null) notice = result.rateLimitWarning
                     nextScene = nextScene.copy(
-                        audioPath = vr.wavFile.absolutePath,
-                        voiceUsed = vr.engineUsed
+                        audioPath = result.wavFile.absolutePath,
+                        voiceUsed = result.engineUsed
                     )
                 }
 
                 updatedScenes[i] = nextScene
-                // Save checkpoint after every single scene!
                 _project.update {
                     it.copy(
                         scenes = updatedScenes.toList(),
@@ -264,7 +298,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
             _project.update { it.copy(lastCompletedStep = "assets_ready") }
             checkpointStore.save(_project.value)
-            _progress.value = RenderProgress(false, 100, "Assets Ready", "All scenes prepared! Tap Export 1080p MP4.")
+            _progress.value = RenderProgress(false, 100, "Assets Ready", "Scenes are ready to render.")
+            true
+        } catch (e: Exception) {
+            _progress.value = RenderProgress(
+                false,
+                0,
+                "Asset preparation failed",
+                "",
+                error = e.message ?: "Could not prepare scenes.",
+                canResume = true
+            )
+            false
         }
     }
 
@@ -342,46 +387,91 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun renderFinal1080pMp4() {
-        val p = _project.value
-        val s = _settings.value
-        if (p.scenes.isEmpty()) {
+        if (_project.value.scenes.isEmpty()) {
             _statusBanner.value = "No scenes to render."
             return
         }
         viewModelScope.launch {
-            _progress.value = RenderProgress(true, 5, "Exporting", "Starting 1080p hardware MP4 render...")
-            try {
-                val out = renderer.renderProjectToMp4(
-                    project = p,
-                    musicVolume = s.musicVolume,
-                    voiceVolume = s.voiceVolume,
-                    captionFontScale = s.captionFontScale,
-                    onProgress = { pct, detail ->
-                        _progress.value = RenderProgress(true, pct, "Rendering 1080p MP4", detail)
-                    }
+            renderProjectNow()
+        }
+    }
+
+    fun createVideoAutomatically() {
+        if (_progress.value.isRunning) {
+            _statusBanner.value = "Pipeline already chal rahi hai; please wait."
+            return
+        }
+        val initial = _project.value
+        if (initial.topic.isBlank() && initial.fullScript.isBlank()) {
+            _statusBanner.value = "Pehle topic likhein ya script paste karein."
+            return
+        }
+        viewModelScope.launch {
+            val current = _project.value
+            _progress.value = RenderProgress(true, 1, "Assistant", "Starting script-to-video pipeline...")
+            if (current.topic.isBlank() && current.fullScript.isNotBlank()) {
+                val scenes = geminiService.splitScriptIntoScenes(
+                    current.fullScript,
+                    current.targetDurationSec
                 )
                 _project.update {
                     it.copy(
-                        outputVideoPath = out.videoFile.absolutePath,
-                        outputThumbnailPath = out.thumbnailFile.absolutePath,
-                        galleryUri = out.galleryUri,
-                        galleryThumbnailUri = out.galleryThumbnailUri,
-                        lastCompletedStep = "completed"
+                        title = current.topic.ifBlank { "Custom Script Video" }.take(36),
+                        scenes = scenes,
+                        lastCompletedStep = "script_ready"
                     )
                 }
                 checkpointStore.save(_project.value)
-                _progress.value = RenderProgress(false, 100, "Completed", "Saved to Movies/TopicVideoStudio!")
-                _statusBanner.value = "Video saved to Phone Gallery (Movies/TopicVideoStudio)!"
-            } catch (e: Exception) {
-                _progress.value = RenderProgress(
-                    isRunning = false,
-                    percent = 0,
-                    stageLabel = "Render Interrupted",
-                    detail = "",
-                    error = e.message ?: "Export error",
-                    canResume = true
+            } else if (!generateScriptNow(current)) {
+                return@launch
+            }
+
+            if (!prepareAssetsNow(resumeOnlyMissing = true)) return@launch
+            renderProjectNow()
+        }
+    }
+
+    private suspend fun renderProjectNow(): Boolean {
+        val current = _project.value
+        val currentSettings = _settings.value
+        if (current.scenes.isEmpty()) {
+            _statusBanner.value = "No scenes to render."
+            return false
+        }
+        return try {
+            _progress.value = RenderProgress(true, 5, "Exporting", "Starting on-device MP4 render...")
+            val out = renderer.renderProjectToMp4(
+                project = current,
+                musicVolume = currentSettings.musicVolume,
+                voiceVolume = currentSettings.voiceVolume,
+                captionFontScale = currentSettings.captionFontScale,
+                onProgress = { pct, detail ->
+                    _progress.value = RenderProgress(true, pct, "Rendering MP4", detail)
+                }
+            )
+            _project.update {
+                it.copy(
+                    outputVideoPath = out.videoFile.absolutePath,
+                    outputThumbnailPath = out.thumbnailFile.absolutePath,
+                    galleryUri = out.galleryUri,
+                    galleryThumbnailUri = out.galleryThumbnailUri,
+                    lastCompletedStep = "completed"
                 )
             }
+            checkpointStore.save(_project.value)
+            _progress.value = RenderProgress(false, 100, "Completed", "Saved to Movies/TopicVideoStudio!")
+            _statusBanner.value = "Video saved to Phone Gallery (Movies/TopicVideoStudio)!"
+            true
+        } catch (e: Exception) {
+            _progress.value = RenderProgress(
+                isRunning = false,
+                percent = 0,
+                stageLabel = "Render Interrupted",
+                detail = "",
+                error = e.message ?: "Export error",
+                canResume = true
+            )
+            false
         }
     }
 
