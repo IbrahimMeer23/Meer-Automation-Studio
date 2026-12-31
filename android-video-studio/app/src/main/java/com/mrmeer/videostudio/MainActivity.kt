@@ -2,6 +2,9 @@ package com.mrmeer.videostudio
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
@@ -50,6 +54,7 @@ private val AccentAmber = Color(0xFFE5A183)
 private val AccentCyan = Color(0xFFD6C6B3)
 private val TextPrimary = Color(0xFFF2EFE9)
 private val TextMuted = Color(0xFFB7B0A6)
+private const val GOOGLE_FLOW_URL = "https://labs.google/fx/tools/flow"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -247,10 +252,17 @@ private fun AgentTab(
     val context = LocalContext.current
     val listState = rememberLazyListState()
     var task by remember { mutableStateOf("") }
+    val flowImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(
+            maxItems = project.scenes.count { it.narrationText.isNotBlank() }.coerceIn(1, 150)
+        )
+    ) { uris ->
+        vm.importFlowImages(uris)
+    }
     val submit = {
         val request = task.trim()
         if (request.isNotBlank()) {
-            vm.submitAgentTask(request)
+            vm.prepareFlowTask(request)
             task = ""
         }
     }
@@ -277,7 +289,7 @@ private fun AgentTab(
                 fontWeight = FontWeight.Medium
             )
             Text(
-                "Research a topic, gather permitted media, prepare narration, and render on this phone.",
+                "Prepare your storyboard, use your signed-in Chrome session for Google Flow, then import its images for voiceover and local rendering.",
                 color = TextMuted,
                 fontSize = 13.sp
             )
@@ -339,7 +351,7 @@ private fun AgentTab(
                     value = task,
                     onValueChange = { task = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Tell me what video to create…", color = TextMuted) },
+                    placeholder = { Text("Describe the video or paste a script…", color = TextMuted) },
                     minLines = 1,
                     maxLines = 3,
                     shape = RoundedCornerShape(16.dp),
@@ -358,14 +370,14 @@ private fun AgentTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Web research is read-only", color = TextMuted, fontSize = 11.sp)
+                    Text("No password/API key shared with this app", color = TextMuted, fontSize = 10.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
-                            onClick = { vm.submitAgentTask("render") },
-                            enabled = project.scenes.isNotEmpty(),
+                            onClick = { openFlowInChrome(context, project) },
+                            enabled = project.scenes.any { it.narrationText.isNotBlank() },
                             shape = RoundedCornerShape(18.dp)
                         ) {
-                            Text("Render", color = TextPrimary)
+                            Text("Open Flow", color = TextPrimary)
                         }
                         FilledIconButton(
                             onClick = submit,
@@ -375,12 +387,77 @@ private fun AgentTab(
                                 contentColor = Color(0xFF211C19)
                             )
                         ) {
-                            Icon(Icons.Default.ArrowUpward, contentDescription = "Perform task")
+                            Icon(Icons.Default.ArrowUpward, contentDescription = "Prepare storyboard")
                         }
                     }
                 }
             }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = {
+                    flowImagePicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                enabled = project.scenes.any { it.narrationText.isNotBlank() },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Import Flow images")
+            }
+            Button(
+                onClick = { vm.finishFlowVideo() },
+                enabled = project.scenes.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AccentAmber,
+                    contentColor = Color(0xFF211C19)
+                )
+            ) {
+                Text("Voice + render")
+            }
+        }
+        TextButton(
+            onClick = { if (task.isNotBlank()) vm.submitAgentTask(task) },
+            enabled = task.isNotBlank(),
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        ) {
+            Text("Skip Flow · create with public stock", color = TextMuted, fontSize = 11.sp)
+        }
+    }
+}
+
+private fun openFlowInChrome(context: Context, project: VideoProject) {
+    val flowScenes = project.scenes.filter { it.narrationText.isNotBlank() }
+    if (flowScenes.isEmpty()) {
+        Toast.makeText(context, "Prepare a storyboard first.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val prompt = buildString {
+        appendLine("Create a consistent visual sequence for a video about ${project.topic}.")
+        appendLine("Generate one image for each numbered scene prompt. Keep the same visual style.")
+        appendLine("Use ${project.aspectRatio.label} framing and do not add captions or text.")
+        flowScenes.forEachIndexed { index, scene ->
+            appendLine("${index + 1}. ${scene.visualQuery.ifBlank { scene.captionText }}")
+        }
+    }
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    if (clipboard == null) {
+        Toast.makeText(context, "Could not copy the Flow prompt.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    clipboard.setPrimaryClip(ClipData.newPlainText("Google Flow prompt", prompt))
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_FLOW_URL))
+        .setPackage("com.android.chrome")
+    try {
+        context.startActivity(intent)
+        Toast.makeText(
+            context,
+            "Prompt copied. Generate and download in Flow, then return to import images.",
+            Toast.LENGTH_LONG
+        ).show()
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "Chrome is not installed or cannot open Google Flow.", Toast.LENGTH_LONG).show()
     }
 }
 

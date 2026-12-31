@@ -36,6 +36,8 @@ import java.util.UUID
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val flowImageMaxBytes = 64L * 1024L * 1024L
+    private val flowImportFreeSpaceReserve = 512L * 1024L * 1024L
     private val app = application as VideoStudioApp
     private val settingsStore = app.settingsStore
     private val checkpointStore = app.checkpointStore
@@ -73,7 +75,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun createAgentWelcomeMessage() = AgentMessage(
         id = UUID.randomUUID().toString(),
-        text = "Main video tasks perform karunga: public web research, licensed visuals, voiceover aur phone par MP4 render. Topic likh kar task start karein; 'render' existing scenes ko export karta hai.",
+        text = "Video storyboard banao, Flow prompt Chrome mein kholo, images import karo, phir voiceover aur MP4 phone par render karo. Google login/password app ko nahi dena.",
         isUser = false
     )
 
@@ -153,6 +155,132 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 addAgentMessage("Task complete: script/scenes, available visuals, voiceover aur MP4 render ho gaye.")
             } else {
                 addAgentMessage("Task render step par ruk gaya. Error upar dikh raha hai; retry kar sakte hain.")
+            }
+        }
+    }
+
+    fun prepareFlowTask(rawTask: String) {
+        val task = rawTask.trim()
+        if (task.isBlank()) return
+        if (_progress.value.isRunning) {
+            _statusBanner.value = "Pehle current task complete hone dein."
+            return
+        }
+        val topic = extractVideoTopic(task).ifBlank { task }.trim()
+        val current = _project.value
+        val looksLikeScript = task.length > 200 && (task.contains('\n') || task.contains(Regex("[.!?।۔]")))
+        val (script, scenes) = if (looksLikeScript) {
+            task to geminiService.splitScriptIntoScenes(task, current.targetDurationSec)
+        } else {
+            geminiService.buildOfflineScriptAndScenes(
+                topic = topic,
+                targetDurationSec = current.targetDurationSec,
+                language = current.language
+            )
+        }
+        addAgentMessage(task, isUser = true)
+        _project.update {
+            it.copy(
+                title = topic.take(36),
+                topic = topic,
+                fullScript = script,
+                scenes = scenes,
+                usedMediaIds = emptySet(),
+                lastCompletedStep = "script_ready",
+                outputVideoPath = null,
+                outputThumbnailPath = null,
+                galleryUri = null,
+                galleryThumbnailUri = null,
+                rateLimitNotice = "Flow task uses your Chrome session. Script is an editable offline draft; review it before rendering."
+            )
+        }
+        checkpointStore.save(_project.value)
+        addAgentMessage("Storyboard tayyar hai. Open Flow dabane par prompt clipboard mein copy hoga aur tumhara Chrome khulega. Flow mein khud generate/download karke images yahan import karein; app tumhara Google password nahi leti.")
+    }
+
+    fun importFlowImages(uris: List<Uri>) {
+        val targetScenes = _project.value.scenes.filter { it.narrationText.isNotBlank() }
+        if (targetScenes.isEmpty()) {
+            _statusBanner.value = "Pehle Agent tab mein Flow storyboard tayyar karein."
+            return
+        }
+        if (uris.isEmpty()) return
+
+        viewModelScope.launch {
+            val importedFiles = mutableMapOf<String, File>()
+            var failed = 0
+            var nextSceneIndex = 0
+            for ((inputIndex, uri) in uris.withIndex()) {
+                if (nextSceneIndex >= targetScenes.size) break
+                if (app.filesDir.usableSpace < flowImportFreeSpaceReserve) {
+                    failed += uris.size - inputIndex
+                    break
+                }
+                val target = targetScenes[nextSceneIndex]
+                val file = copyUriToCache(
+                    uri,
+                    "flow_${target.id}.img",
+                    maxBytes = flowImageMaxBytes
+                )
+                if (file == null) {
+                    failed++
+                    continue
+                }
+                if (app.filesDir.usableSpace < flowImportFreeSpaceReserve) {
+                    file.delete()
+                    failed++
+                    failed += uris.size - inputIndex - 1
+                    break
+                }
+                importedFiles[target.id] = file
+                nextSceneIndex++
+            }
+
+            if (importedFiles.isEmpty()) {
+                _statusBanner.value = "No images imported. Check file access, keep 512 MB free, and use images under 64 MB."
+                return@launch
+            }
+            _project.update { project ->
+                project.copy(
+                    scenes = project.scenes.map { scene ->
+                        val file = importedFiles[scene.id] ?: return@map scene
+                        scene.copy(
+                            visualSource = VisualSourceType.USER_FILE,
+                            localPath = file.absolutePath,
+                            mediaId = "flow_${scene.id}",
+                            mediaUrl = null,
+                            isVideo = false,
+                            errorNote = null
+                        )
+                    },
+                    lastCompletedStep = "assets_scene_${importedFiles.size}"
+                )
+            }
+            checkpointStore.save(_project.value)
+            val detail = "Imported ${importedFiles.size} Flow image(s) into the first storyboard scenes."
+            _statusBanner.value = if (failed > 0) {
+                "$detail $failed image(s) could not be imported (read, size, or storage limit)."
+            } else detail
+            addAgentMessage(_statusBanner.value ?: detail)
+        }
+    }
+
+    fun finishFlowVideo() {
+        if (_project.value.scenes.isEmpty()) {
+            _statusBanner.value = "Prepare a Flow storyboard first."
+            return
+        }
+        if (_progress.value.isRunning) {
+            _statusBanner.value = "Pehle current task complete hone dein."
+            return
+        }
+        viewModelScope.launch {
+            addAgentMessage("Imported images check karke voiceover aur local MP4 render start kar raha hoon.")
+            if (!prepareAssetsNow(resumeOnlyMissing = true)) return@launch
+            if (renderProjectNow()) {
+                addAgentMessage("Flow images ke saath video render complete hua.")
+            } else {
+                addAgentMessage("Render ruk gaya. Error upar dikh raha hai; retry karein.")
             }
         }
     }
@@ -699,14 +827,31 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _statusBanner.value = "New project started."
     }
 
-    private suspend fun copyUriToCache(uri: Uri, name: String): File? = withContext(Dispatchers.IO) {
+    private suspend fun copyUriToCache(
+        uri: Uri,
+        name: String,
+        maxBytes: Long = Long.MAX_VALUE
+    ): File? = withContext(Dispatchers.IO) {
+        val out = File(app.filesDir, "user_media/$name").apply { parentFile?.mkdirs() }
         return@withContext try {
-            val out = File(app.filesDir, "user_media/$name").apply { parentFile?.mkdirs() }
-            app.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(out).use { output -> input.copyTo(output) }
+            val input = app.contentResolver.openInputStream(uri)
+                ?: throw IOException("Could not read the selected media.")
+            input.use { source ->
+                FileOutputStream(out).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var copied = 0L
+                    while (true) {
+                        val read = source.read(buffer)
+                        if (read < 0) break
+                        copied += read
+                        if (copied > maxBytes) throw IOException("Selected media exceeds the allowed size.")
+                        output.write(buffer, 0, read)
+                    }
+                }
             }
             out.takeIf { it.exists() && it.length() > 0 }
         } catch (_: Exception) {
+            out.delete()
             null
         }
     }
