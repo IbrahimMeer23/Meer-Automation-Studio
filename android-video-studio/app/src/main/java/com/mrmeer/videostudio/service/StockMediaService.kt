@@ -217,13 +217,16 @@ class StockMediaService(private val cacheDir: File) {
         val enc = URLEncoder.encode("$prompt, cinematic film still, photorealistic lighting, no text", "UTF-8")
         val url = "https://image.pollinations.ai/prompt/$enc?width=$w&height=$h&seed=$seed&nologo=true"
         val id = "ai_img_$seed"
-        if (id in usedIds) return null
-        val target = File(cacheDir, "scene_${sceneId}_ai.jpg")
-        if (downloadFile(url, target) && target.length() > 10_000) {
-            usedIds.add(id)
-            ResolvedVisual(VisualSourceType.FREE_AI_IMAGE, id, url, target, false)
-        } else {
+        if (id in usedIds) {
             null
+        } else {
+            val target = File(cacheDir, "scene_${sceneId}_ai.jpg")
+            if (downloadFile(url, target) && target.length() > 10_000) {
+                usedIds.add(id)
+                ResolvedVisual(VisualSourceType.FREE_AI_IMAGE, id, url, target, false)
+            } else {
+                null
+            }
         }
     } catch (_: Exception) {
         null
